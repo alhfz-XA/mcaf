@@ -2,7 +2,6 @@ package com.musiccontrol.embedding.media
 
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.media.AudioManager
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -24,7 +23,6 @@ class MediaControlManager(private val context: Context) {
         ComponentName(context, MediaNotificationListener::class.java)
 
     private var activeController: MediaController? = null
-    private var targetPackageName: String? = null
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -40,7 +38,7 @@ class MediaControlManager(private val context: Context) {
         override fun onSessionDestroyed() {
             activeController = null
             _isPlaying.value = false
-            reconnect()
+            startObserving()
         }
     }
 
@@ -63,8 +61,7 @@ class MediaControlManager(private val context: Context) {
         return granted
     }
 
-    fun startObserving(packageName: String) {
-        targetPackageName = packageName
+    fun startObserving() {
         if (!refreshPermissionState()) return
 
         try {
@@ -89,14 +86,11 @@ class MediaControlManager(private val context: Context) {
         activeController = null
     }
 
-    private fun reconnect() {
-        val pkg = targetPackageName ?: return
-        startObserving(pkg)
-    }
-
     private fun updateActiveController(controllers: List<MediaController>?) {
-        val pkg = targetPackageName ?: return
-        val matched = controllers?.firstOrNull { it.packageName == pkg }
+        // Prioritaskan sesi yang sedang PLAY, jika tidak ada ambil sesi aktif pertama
+        val matched = controllers?.firstOrNull {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING
+        } ?: controllers?.firstOrNull()
 
         if (matched?.sessionToken != activeController?.sessionToken) {
             activeController?.unregisterCallback(controllerCallback)
@@ -118,9 +112,8 @@ class MediaControlManager(private val context: Context) {
                 controller.transportControls.play()
             }
         } else {
-            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
-            launchTargetAppIfNeeded()
-            reconnect()
+            dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            startObserving()
         }
     }
 
@@ -130,7 +123,7 @@ class MediaControlManager(private val context: Context) {
             controller.transportControls.skipToNext()
         } else {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-            reconnect()
+            startObserving()
         }
     }
 
@@ -140,7 +133,7 @@ class MediaControlManager(private val context: Context) {
             controller.transportControls.skipToPrevious()
         } else {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-            reconnect()
+            startObserving()
         }
     }
 
@@ -150,17 +143,5 @@ class MediaControlManager(private val context: Context) {
         val upEvent = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0)
         audioManager.dispatchMediaKeyEvent(downEvent)
         audioManager.dispatchMediaKeyEvent(upEvent)
-    }
-
-    private fun launchTargetAppIfNeeded() {
-        val pkg = targetPackageName ?: return
-        try {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
-            if (launchIntent != null) {
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(launchIntent)
-            }
-        } catch (_: Exception) {
-        }
     }
 }
